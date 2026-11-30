@@ -49,6 +49,16 @@ def test_rates_and_quartiles():
     assert S.quartiles([60, 120, 180]) == (90.0, 120.0, 150.0)
 
 
+def test_score_path_without_gauge():
+    rows = [row("a", "d", "적중", first="10:00", peak="13:00"),     # 비 경로도 제때 → 적중
+            row("b", "d", "적중", first="-", peak="13:00"),         # 수위로만 잡았던 것 → 놓침
+            row("c", "d", "놓침", first="14:00", peak="13:00"),     # 최고 뒤에 울림 → 놓침
+            row("e", "d", "헛경보", first="09:00", peak="-"),       # 안 올랐는데 울림 → 헛경보
+            row("f", "d", "조용", first="-", peak="-")]
+    c = S.score_path(rows, "여울목 주의")
+    assert c == {"적중": 1, "놓침": 2, "헛경보": 1, "조용": 1}
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
