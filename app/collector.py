@@ -6,6 +6,10 @@ stations 테이블을 읽어 source/kind별로 외부 API를 호출하고,
 - run_once(): 1회 수집 (systemd timer에서 호출할 진입점)
 - main():     5분 간격 반복 루프
 
+11/30 : 계곡 126곳이 되자 한 바퀴가 409초 → 1685초까지 늘어남 (관측소를 하나씩 차례로 불러서).
+        → 여러 관측소를 동시에 받기(COLLECT_WORKERS, 기본 8), 재시도 1번만, HRFCO는 https,
+          계곡에 연결된 관측소만. 받기는 스레드에서, DB 저장은 한 곳(메인)에서만.
+
 실행:  python -m app.collector          # 루프
        python -m app.collector --once   # 1회
 """
@@ -16,6 +20,7 @@ import logging
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -33,11 +38,12 @@ KST = ZoneInfo("Asia/Seoul")
 
 INTERVAL_SECONDS = 5 * 60
 LOOKBACK = timedelta(hours=1)
-MAX_RETRIES = 3          # 첫 시도 실패 후 재시도 횟수 (총 시도 = 1 + 3)
-RETRY_DELAY_SECONDS = 5
+MAX_RETRIES = 1          # 첫 시도 실패 후 재시도 횟수. 1시간치를 매번 다시 받으니 다음 회차가 메워 줌
+RETRY_DELAY_SECONDS = 3
+WORKERS = int(os.environ.get("COLLECT_WORKERS", "8"))   # 동시에 받는 관측소 수 (너무 크면 차단될 수 있음)
 HTTP_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
-HRFCO_BASE = "http://api.hrfco.go.kr"
+HRFCO_BASE = "https://api.hrfco.go.kr"   # http는 느리고 큰 응답에서 끊김 (5단계 I)
 KMA_BASE = "https://apihub.kma.go.kr/api/typ01/url"
 KMA_HOURLY_PATH = "kma_sfctm3.php"          # 지상관측 시간자료(기간)
 KMA_RAIN_COLUMN = os.environ.get("KMA_RAIN_COLUMN", "RN_1HR")
@@ -97,7 +103,7 @@ def with_retry(fn: Callable[[], list[Obs]], label: str) -> list[Obs]:
             last_exc = exc
             if attempt < MAX_RETRIES:
                 log.warning("%s 실패 (%d/%d): %s — %ds 후 재시도",
-                            label, attempt + 1, 1 + MAX_RETRIES, exc, RETRY_DELAY_SECONDS)
+                            label, attempt + 1, 1 + MAX_RETRIES, brief_error(exc), RETRY_DELAY_SECONDS)
                 time.sleep(RETRY_DELAY_SECONDS)
     raise RuntimeError(f"{label}: {1 + MAX_RETRIES}회 시도 모두 실패") from last_exc
 
@@ -215,9 +221,13 @@ def connect() -> psycopg.Connection:
     )
 
 
-def load_stations(conn: psycopg.Connection) -> list[Station]:
+def load_stations(conn: psycopg.Connection, linked_only: bool = False) -> list[Station]:
+    """linked_only=True면 계곡에 연결된 관측소만 (판정에 안 쓰는 옛 관측소는 안 부름)."""
+    sql = "SELECT id, source, code, kind FROM stations"
+    if linked_only:
+        sql += " s WHERE EXISTS (SELECT 1 FROM valley_stations vs WHERE vs.station_id = s.id)"
     with conn.cursor() as cur:
-        cur.execute("SELECT id, source, code, kind FROM stations ORDER BY source, kind, id")
+        cur.execute(sql + " ORDER BY source, kind, id")
         return [Station(*row) for row in cur.fetchall()]
 
 
@@ -250,37 +260,75 @@ def _group(stations: list[Station]) -> dict[tuple[str, str], list[Station]]:
     return groups
 
 
+def brief_error(exc: BaseException) -> str:
+    """로그용 짧은 오류. HRFCO 키가 주소에 들어 있어서 주소가 찍히는 메시지는 쓰지 않는다."""
+    cause = exc.__cause__ or exc
+    if isinstance(cause, httpx.HTTPStatusError):
+        return f"HTTP {cause.response.status_code}"
+    if isinstance(cause, httpx.HTTPError):
+        return type(cause).__name__
+    return f"{type(cause).__name__}: {str(cause)[:150]}"
+
+
+def fetch_all(stations: list[Station], fetch: Callable[[Station], list[Obs]],
+              workers: int = WORKERS):
+    """관측소마다 fetch(st)를 동시에 실행. 끝나는 대로 (관측소, 결과 또는 None, 오류 또는 None)를 내보낸다.
+
+    하나가 실패해도 나머지는 계속. DB 저장은 부르는 쪽(메인 스레드)에서 한다.
+    """
+    if not stations:
+        return
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futures = {pool.submit(fetch, st): st for st in stations}
+        for fut in as_completed(futures):
+            st = futures[fut]
+            try:
+                yield st, fut.result(), None
+            except Exception as exc:  # noqa: BLE001
+                yield st, None, exc
+
+
 def run_once() -> dict[str, int]:
     """1회 수집. 관측소 하나가 실패해도 나머지는 계속 진행한다."""
     now = datetime.now(KST)
     stats = {"ok": 0, "failed": 0, "skipped": 0, "rows": 0}
 
     with connect() as conn, httpx.Client(timeout=HTTP_TIMEOUT) as client:
-        stations = load_stations(conn)
-        for (source, kind), group in _group(stations).items():
+        targets: list[Station] = []
+        for (source, kind), group in _group(load_stations(conn, linked_only=True)).items():
             if source == "replay":
                 continue                      # 시연용 재생 관측소 (app/replay.py가 직접 씀)
-            fetcher = FETCHERS.get((source, kind))
-            if fetcher is None:
+            if FETCHERS.get((source, kind)) is None:
                 log.warning("지원하지 않는 조합 source=%s kind=%s (%d곳) 건너뜀",
                             source, kind, len(group))
                 stats["skipped"] += len(group)
                 continue
+            targets.extend(group)
 
-            log.info("%s/%s 관측소 %d곳 수집 시작", source, kind, len(group))
-            for st in group:
-                label = f"{source}/{kind} {st.code}(id={st.id})"
-                try:
-                    rows = with_retry(lambda: fetcher(client, st, now), label)
-                    n = save(conn, st, rows)
-                    stats["ok"] += 1
-                    stats["rows"] += n
-                    log.debug("%s: %d건 저장", label, n)
-                except Exception:
-                    stats["failed"] += 1
-                    log.exception("%s: 수집 실패, 다음 관측소로 넘어감", label)
+        def one(st: Station) -> list[Obs]:
+            label = f"{st.source}/{st.kind} {st.code}(id={st.id})"
+            return with_retry(lambda: FETCHERS[(st.source, st.kind)](client, st, now), label)
+
+        log.info("관측소 %d곳 수집 시작 (동시에 %d곳씩)", len(targets), WORKERS)
+        failed: list[str] = []
+        for st, rows, exc in fetch_all(targets, one):
+            if exc is not None:
+                stats["failed"] += 1
+                failed.append(f"{st.source}:{st.code}")
+                log.warning("%s/%s %s(id=%s) 수집 실패: %s", st.source, st.kind, st.code, st.id,
+                            brief_error(exc))
+                continue
+            try:
+                stats["rows"] += save(conn, st, rows)
+                stats["ok"] += 1
+            except Exception:
+                stats["failed"] += 1
+                failed.append(f"{st.source}:{st.code}")
+                log.exception("%s(id=%s) 저장 실패", st.code, st.id)
 
     log.info("수집 완료: 성공 %(ok)d, 실패 %(failed)d, 건너뜀 %(skipped)d, 저장 %(rows)d건", stats)
+    if failed:
+        log.info("실패 관측소: %s", ", ".join(sorted(failed)))
     return stats
 
 
