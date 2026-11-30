@@ -19,6 +19,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -41,6 +42,8 @@ LOOKBACK = timedelta(hours=1)
 MAX_RETRIES = 1          # 첫 시도 실패 후 재시도 횟수. 1시간치를 매번 다시 받으니 다음 회차가 메워 줌
 RETRY_DELAY_SECONDS = 3
 WORKERS = int(os.environ.get("COLLECT_WORKERS", "8"))   # 동시에 받는 관측소 수 (너무 크면 차단될 수 있음)
+# 출처별 동시 요청 한도. 기상청은 8곳 동시에 부르니 37곳 중 24~33곳 실패 (11/30) → 2곳씩
+SOURCE_LIMITS = {"kma": int(os.environ.get("KMA_WORKERS", "2"))}
 HTTP_TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 HRFCO_BASE = "https://api.hrfco.go.kr"   # http는 느리고 큰 응답에서 끊김 (5단계 I)
@@ -305,11 +308,21 @@ def run_once() -> dict[str, int]:
                 continue
             targets.extend(group)
 
+        gates = {src: threading.Semaphore(n) for src, n in SOURCE_LIMITS.items()}
+
         def one(st: Station) -> list[Obs]:
             label = f"{st.source}/{st.kind} {st.code}(id={st.id})"
-            return with_retry(lambda: FETCHERS[(st.source, st.kind)](client, st, now), label)
+            call = lambda: with_retry(lambda: FETCHERS[(st.source, st.kind)](client, st, now), label)  # noqa: E731
+            gate = gates.get(st.source)
+            if gate is None:
+                return call()
+            with gate:
+                return call()
 
-        log.info("관측소 %d곳 수집 시작 (동시에 %d곳씩)", len(targets), WORKERS)
+        # 기상청을 앞에 두면 느린 기상청이 먼저 시작해서 전체가 빨리 끝남
+        targets.sort(key=lambda st: st.source != "kma")
+        log.info("관측소 %d곳 수집 시작 (동시에 %d곳씩, 기상청은 %d곳씩)", len(targets), WORKERS,
+                 SOURCE_LIMITS["kma"])
         failed: list[str] = []
         for st, rows, exc in fetch_all(targets, one):
             if exc is not None:
