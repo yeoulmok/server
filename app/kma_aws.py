@@ -19,6 +19,10 @@ COLUMN = os.environ.get("KMA_AWS_RAIN_COLUMN", "RN-60m")
 LOOKBACK = timedelta(hours=1)
 MISSING_AT_OR_BELOW = Decimal("-50")
 TIMEOUT = float(os.environ.get("KMA_TIMEOUT", "30"))   # 매분자료는 느림. 15초면 자주 끊김 (11/30)
+# 실시간 수집은 최근 20분만. 582·591은 지난 시간이 들어간 요청마다 기상청이 504 (11/30 시험:
+# 어제·앞 30분 4번 다 504, 최근 10~30분은 4번 중 3번 1초 안). 회차가 몇 분마다 돌아서 20분이면 빈칸 없음.
+LIVE_WINDOW = timedelta(minutes=int(os.environ.get("KMA_LIVE_MINUTES", "20")))
+LIVE_FALLBACK = timedelta(minutes=10)
 
 
 def parse(text: str, column: str = COLUMN) -> list[tuple[datetime, Decimal | None]]:
@@ -63,9 +67,13 @@ def _decode(raw: bytes) -> str:
 
 
 def fetch_kma_aws(client, station, now: datetime) -> list[tuple[datetime, Decimal | None]]:
+    """실시간 수집 : 최근 20분. 실패하면 최근 10분으로 한 번 더 (지난 자료에서 막히는 지점 대비)."""
     end = now.astimezone(KST).replace(second=0, microsecond=0)
     end -= timedelta(minutes=end.minute % 10)
-    return _get(client, station.code, end - LOOKBACK, end)
+    try:
+        return _get(client, station.code, end - LIVE_WINDOW, end)
+    except Exception:  # noqa: BLE001 — 504·시간 초과·자료 없음 모두 짧게 한 번 더
+        return _get(client, station.code, end - LIVE_FALLBACK, end)
 
 
 RANGE_CHUNK = timedelta(hours=6)     # 매분 자료라 한 번에 너무 길게 받지 않음 (6시간 = 360줄)

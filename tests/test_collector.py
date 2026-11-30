@@ -3,7 +3,9 @@
 import sys
 import threading
 import time
+from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import httpx  # noqa: E402
@@ -99,6 +101,42 @@ def test_hrfco_https():
 
 def test_kma_limit_2():
     assert C.SOURCE_LIMITS["kma"] == 2
+
+
+class FakeKMA:
+    """지난 시간이 20분 넘게 들어간 요청은 504, 아니면 10분 간격 자료."""
+
+    def __init__(self, fail_over_min=15):
+        self.fail_over_min, self.calls = fail_over_min, []
+
+    def get(self, url, params, timeout=None):
+        from datetime import datetime
+        t1 = datetime.strptime(params["tm1"], "%Y%m%d%H%M")
+        t2 = datetime.strptime(params["tm2"], "%Y%m%d%H%M")
+        self.calls.append((t2 - t1).seconds // 60)
+        if (t2 - t1).seconds // 60 > self.fail_over_min:
+            return SimpleNamespace(status_code=504, content=b"<h1>504 Gateway Time-out</h1>")
+        lines = ["# YYMMDDHHMI STN WD1 WS1 WDS WSS WD10 WS10 TA RE RN-15m RN-60m"]
+        t = t1
+        while t <= t2:
+            lines.append(f"{t:%Y%m%d%H%M} 582 0 0 0 0 0 0 1.0 0 0.0 2.5")
+            t += timedelta(minutes=1)
+        return SimpleNamespace(status_code=200, content="\n".join(lines).encode())
+
+
+def test_kma_live_recent_window_then_fallback():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import os
+    from app import kma_aws as K
+    os.environ.setdefault("KMA_KEY", "test")
+    now = datetime(2026, 11, 30, 15, 37, tzinfo=ZoneInfo("Asia/Seoul"))
+    ok = FakeKMA(fail_over_min=60)
+    rows = K.fetch_kma_aws(ok, C.Station(3, "kma", "582", "rainfall_1h"), now)
+    assert ok.calls == [20] and [t.minute for t, _ in rows] == [10, 20, 30]
+    flaky = FakeKMA(fail_over_min=15)       # 20분은 504 → 10분으로 다시
+    rows = K.fetch_kma_aws(flaky, C.Station(3, "kma", "582", "rainfall_1h"), now)
+    assert flaky.calls == [20, 10] and [t.minute for t, _ in rows] == [20, 30]
 
 
 if __name__ == "__main__":
