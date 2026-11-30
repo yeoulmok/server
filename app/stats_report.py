@@ -9,6 +9,11 @@
 3. 연도별 (2024 / 2025) : 해마다 비슷하면 우연이 아니라는 근거
 4. 미리 알린 시간 (수위 최고 시각 - 첫 주의) : 중앙값·사분위
 5. 규칙별 기여 : 비 규칙 / 수위 30분 상승 / 수위 붙잡기 중 무엇이 잡았나
+6. 수위계가 없다고 치면 : A 계곡을 B 방식(비 + AI)과 비 규칙만으로 판정했을 때 성능
+   → 수위계 없는 B 계곡 70곳을 얼마나 믿을 수 있는지. 채점은 실제 수위로 하니까 순환이 없음
+
+주의 : 1~3번의 "적중"은 수위 규칙이 같은 수위계를 보고 울린 경우도 포함 → 수위 규칙 쪽은
+       어느 정도 정의상 맞게 나옴. 순환 없는 성능은 6번.
 """
 
 from __future__ import annotations
@@ -119,6 +124,28 @@ def contributions(rows: list[dict]) -> Counter:
     return c
 
 
+def score_path(rows: list[dict], col: str) -> Counter:
+    """열 col의 첫 주의만으로 다시 채점. 실제로 오름(적중·놓침 사건) / 안 오름(헛경보·조용 사건)은 그대로."""
+    c = Counter()
+    for r in rows:
+        rose = r["채점"] in ("적중", "놓침")
+        first, peak = minutes(r[col]), minutes(r["수위 최고 시각"])
+        warned_in_time = first is not None and (peak is None or first <= peak)
+        if rose:
+            c["적중" if warned_in_time else "놓침"] += 1
+        else:
+            c["헛경보" if first is not None else "조용"] += 1
+    return c
+
+
+def report_counter(cnt: Counter, title: str) -> None:
+    r = rates(cnt)
+    n = sum(cnt.values())
+    print(f"\n[{title}]  사건 {n}번  적중 {r['hit']} / 놓침 {r['miss']} / 헛경보 {r['fa']} / 조용 {r['quiet']}")
+    print(f"  잡은 비율 (실제로 오른 것 중) : {pct(*r['detect'])}")
+    print(f"  맞춘 비율 (울린 것 중 진짜)   : {pct(*r['precision'])}")
+
+
 def report(rows: list[dict], title: str) -> None:
     r = rates(Counter(x["채점"] for x in rows))
     print(f"\n[{title}]  사건 {len(rows)}번  적중 {r['hit']} / 놓침 {r['miss']} / 헛경보 {r['fa']} / 조용 {r['quiet']}")
@@ -151,6 +178,10 @@ def main(argv=None) -> None:
     print("\n[5. 무엇이 잡았나]  적중 사건 기준")
     for k, v in contributions(scored).items():
         print(f"  {k} : {v}번")
+
+    indep = dedupe(scored, gauge_of())
+    report_counter(score_path(indep, "여울목 주의"), "6-1. 수위계 없다고 치면 — B 방식 (비 + AI), 독립 사건")
+    report_counter(score_path(indep, "규칙만 주의"), "6-2. 수위계 없다고 치면 — 비 규칙만, 독립 사건")
 
 
 if __name__ == "__main__":
