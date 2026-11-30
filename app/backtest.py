@@ -206,13 +206,17 @@ def main(argv=None) -> None:
 
     logging.basicConfig(level="WARNING")
     p = argparse.ArgumentParser(prog="python -m app.backtest", description="계곡별 큰비 날 일괄 재현 (DB·푸시 안 건드림)")
-    p.add_argument("--valley", help="계곡 이름 하나만")
+    p.add_argument("--valley", help="계곡 이름 (쉼표로 여러 곳)")
+    p.add_argument("--out", type=Path, help="결과 CSV 경로 (기본 data/backtest/summary.csv — 일부만 돌릴 땐 따로 저장)")
     p.add_argument("--top", type=int, default=3, help="계곡마다 큰비 날 몇 번")
     p.add_argument("--years", default="2024,2025", help="쉼표로 (6~9월만 봄)")
     a = p.parse_args(argv)
     years = [int(y) for y in a.years.split(",")]
 
-    valleys = [v for v in V.load_csv() if not a.valley or v.name == a.valley]
+    names = {n.strip() for n in a.valley.split(",")} if a.valley else None
+    valleys = [v for v in V.load_csv() if names is None or v.name in names]
+    if names and len(valleys) != len(names):
+        print(f"목록에 없는 이름: {', '.join(sorted(names - {v.name for v in valleys}))}")
     model = est_mod.load_model()
     results = []
     with httpx.Client(timeout=30) as c:
@@ -252,7 +256,7 @@ def main(argv=None) -> None:
         cnt = {k: sum(1 for s in a_res if s.verdict == k) for k in ("적중", "놓침", "헛경보", "조용", "수위 자료 없음")}
         print(f"\nA 계곡 채점 ({len(a_res)}번): " + " / ".join(f"{k} {n}" for k, n in cnt.items() if n))
     print(f"전체 재현 {len(results)}번 ({len({v.name for v, _ in results})}곳)")
-    path = OUT / "summary.csv"
+    path = a.out or OUT / "summary.csv"
     save(results, path)
     print(f"CSV: {path}")
 
