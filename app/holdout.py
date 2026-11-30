@@ -109,7 +109,7 @@ def main(argv=None) -> None:
                         hourly = cache[(code, y)]
                         break
                 data[y] = YearData(W.water_range(v.water_code, [y], c), hourly)
-            if any(len(d.water) < 1000 or not d.hourly for d in data.values()):
+            if any(sum(x is not None for x in d.water.values()) < 1000 or not B.has_data(d.hourly) for d in data.values()):
                 print(f"■ {v.name}: 두 해 중 자료 부족 → 건너뜀")
                 continue
             f1, f2 = fit(data[y1]), fit(data[y2])
