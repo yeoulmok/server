@@ -97,6 +97,10 @@ def test_hrfco_https():
     assert C.HRFCO_BASE.startswith("https://")
 
 
+def test_kma_limit_2():
+    assert C.SOURCE_LIMITS["kma"] == 2
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

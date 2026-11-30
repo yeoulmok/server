@@ -18,6 +18,7 @@ URL = "https://apihub.kma.go.kr/api/typ01/cgi-bin/url/nph-aws2_min"
 COLUMN = os.environ.get("KMA_AWS_RAIN_COLUMN", "RN-60m")
 LOOKBACK = timedelta(hours=1)
 MISSING_AT_OR_BELOW = Decimal("-50")
+TIMEOUT = float(os.environ.get("KMA_TIMEOUT", "30"))   # 매분자료는 느림. 15초면 자주 끊김 (11/30)
 
 
 def parse(text: str, column: str = COLUMN) -> list[tuple[datetime, Decimal | None]]:
@@ -107,7 +108,7 @@ def _get(client, code: str, start: datetime, end: datetime) -> list[tuple[dateti
         "disp": "0",
         "help": "0",
         "authKey": os.environ["KMA_KEY"],
-    })
+    }, timeout=TIMEOUT)
     text = _decode(resp.content)
     if resp.status_code != 200:
         # raise_for_status()는 키가 든 URL을 메시지에 넣으므로 쓰지 않는다

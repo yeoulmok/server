@@ -90,7 +90,7 @@ class FakeClient:
     def __init__(self):
         self.calls = []
 
-    def get(self, url, params):
+    def get(self, url, params, timeout=None):
         self.calls.append((params["tm1"], params["tm2"]))
         start = datetime.strptime(params["tm1"], "%Y%m%d%H%M")
         if start.hour == 6:                      # 06~12시 조각은 자료 없음
@@ -119,7 +119,7 @@ class FlakyClient(FakeClient):
         super().__init__()
         self.fail_times = fail_times
 
-    def get(self, url, params):
+    def get(self, url, params, timeout=None):
         if self.fail_times:
             self.fail_times -= 1
             self.calls.append(("timeout", ""))
