@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>여울목 — 계곡 급류 사전경보 현황</title>
+<meta name="description" content="상류 강수와 하류 수위로 계곡 126곳의 급류 위험을 5분마다 판정합니다.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<style>
+  :root {
+    --ink: #0b1b2b; --ink2: #4a5966; --line: #dfe5ea; --bg: #f5f8fa; --card: #ffffff; --brand: #1f5f8b;
+    --safe: #1f8a4c; --caution: #c99300; --danger: #e0661b; --evacuate: #c62828; --unknown: #7b8794;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif; color: var(--ink); background: var(--bg); }
+  header { background: var(--brand); color: #fff; padding: 22px 20px 18px; }
+  header .wrap, main, footer .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -0.3px; }
+  header p { margin: 6px 0 0; opacity: .88; font-size: 14px; }
+  main { padding: 16px 20px 40px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0 14px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font-size: 14px; cursor: pointer; user-select: none; }
+  .chip[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+  .chip b { font-variant-numeric: tabular-nums; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  .tools select, .tools input { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+  .tools input { flex: 1; min-width: 180px; }
+  .meta { color: var(--ink2); font-size: 13px; margin-left: auto; align-self: center; }
+  .grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } #map { height: 320px !important; } }
+  #map { height: 620px; border-radius: 12px; border: 1px solid var(--line); }
+  .list { display: flex; flex-direction: column; gap: 8px; max-height: 620px; overflow: auto; padding-right: 4px; }
+  .row { background: var(--card); border: 1px solid var(--line); border-left: 6px solid var(--unknown); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+  .row:hover, .row.on { border-color: var(--ink2); }
+  .row .top { display: flex; align-items: center; gap: 8px; }
+  .row .name { font-weight: 700; font-size: 15px; }
+  .row .region { color: var(--ink2); font-size: 12.5px; }
+  .badge { margin-left: auto; font-size: 12.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px; color: #fff; white-space: nowrap; }
+  .row .nums { color: var(--ink2); font-size: 12.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .tag { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; color: var(--ink2); margin-left: 4px; }
+  #detail { position: fixed; right: 0; top: 0; bottom: 0; width: min(440px, 100%); background: #fff; box-shadow: -8px 0 24px rgba(0,0,0,.12); transform: translateX(105%); transition: transform .2s; overflow: auto; z-index: 1000; }
+  #detail.open { transform: none; }
+  #detail .in { padding: 20px; }
+  #detail h2 { margin: 0 32px 4px 0; font-size: 19px; }
+  #detail .close { position: absolute; right: 14px; top: 12px; border: 0; background: none; font-size: 22px; cursor: pointer; color: var(--ink2); }
+  .big { display: inline-block; color: #fff; font-weight: 800; border-radius: 8px; padding: 4px 12px; margin: 8px 0; }
+  .ai { background: var(--bg); border-radius: 10px; padding: 12px; margin: 10px 0; line-height: 1.55; }
+  .ai small { color: var(--ink2); display: block; margin-bottom: 4px; }
+  table.obs { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 8px 0; }
+  table.obs th, table.obs td { border-bottom: 1px solid var(--line); padding: 7px 4px; text-align: left; }
+  table.obs td.n { text-align: right; font-variant-numeric: tabular-nums; }
+  ul.act { padding-left: 18px; margin: 6px 0; }
+  .fine { color: var(--ink2); font-size: 12px; line-height: 1.5; }
+  section.about { margin-top: 26px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 860px) { section.about { grid-template-columns: 1fr; } }
+  .box { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; font-size: 14px; line-height: 1.55; }
+  .box h3 { margin: 0 0 6px; font-size: 15px; color: var(--brand); }
+  .box table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  .box td, .box th { padding: 3px 2px; border-bottom: 1px solid var(--line); text-align: left; }
+  footer { border-top: 1px solid var(--line); padding: 16px 20px 28px; color: var(--ink2); font-size: 12.5px; }
+  footer a { color: var(--brand); }
+  .err { background: #fff4f4; border: 1px solid #f3c2c2; padding: 10px 12px; border-radius: 8px; color: #8a1f1f; display: none; margin-bottom: 12px; }
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <h1>여울목 — 계곡 급류 사전경보</h1>
+  <p>상류 강수와 하류 수위를 5분마다 받아 계곡의 급류 위험을 판정합니다. 판단 보조 정보이며 공식 재난경보를 대체하지 않습니다.</p>
+</div></header>
+
+<main>
+  <div class="err" id="err"></div>
+  <div class="chips" id="chips"></div>
+  <div class="tools">
+    <select id="prov" aria-label="지역"><option value="">전체 지역</option></select>
+    <input id="q" type="search" placeholder="계곡 이름 검색" aria-label="계곡 이름 검색">
+    <span class="meta" id="meta">불러오는 중…</span>
+  </div>
+  <div class="grid">
+    <div id="map" role="region" aria-label="계곡 지도"></div>
+    <div class="list" id="list"></div>
+  </div>
+
+  <section class="about">
+    <div class="box">
+      <h3>어떻게 판정하나요</h3>
+      <table>
+        <tr><th>단계</th><th>상류 1시간 강수</th><th>하류 30분 상승</th></tr>
+        <tr><td>주의</td><td>15mm</td><td>0.10m</td></tr>
+        <tr><td>위험</td><td>25mm</td><td>0.20m</td></tr>
+        <tr><td>대피</td><td>40mm</td><td>0.30m</td></tr>
+      </table>
+      <p class="fine">하나라도 넘으면 해당 단계. 비가 그친 뒤에도 물이 하루 최저보다 0.30m 넘게 높으면 주의. 수위계가 없는 계곡은 24시간 강수와 AI(LightGBM) 수위 추정으로 판정합니다. 경보 설명 문장은 생성형 AI가 씁니다.</p>
+    </div>
+    <div class="box">
+      <h3>얼마나 맞나요</h3>
+      <p>2024·2025년 여름 큰비 날 실제 관측으로 다시 판정한 결과 (독립 사건 125건, 정답은 실제 수위 기록)</p>
+      <table>
+        <tr><th>판정에 쓴 정보</th><th>미리 잡은 비율</th></tr>
+        <tr><td>강수 + 실제 수위</td><td>99.1%</td></tr>
+        <tr><td>강수 + AI 추정 수위 (수위계 가림)</td><td>89.8%</td></tr>
+        <tr><td>강수 규칙만</td><td>87.0%</td></tr>
+      </table>
+      <p class="fine">물이 가장 높아지기 중앙값 4.8시간 전에 주의가 나갔습니다.</p>
+    </div>
+    <div class="box">
+      <h3>자료와 만든 사람</h3>
+      <p>한강홍수통제소 수위·강수, 기상청 AWS, 행정안전부 물놀이 관리지역, 한국관광공사 TourAPI, 브이월드.</p>
+      <p>팀 여울목 — 이해원(서버·데이터), 이서연(iOS 앱)<br>강릉과학산업진흥원 「My AI 랩」</p>
+      <p><a href="https://github.com/yeoulmok/server" rel="noopener">GitHub: yeoulmok/server</a></p>
+    </div>
+  </section>
+</main>
+
+<aside id="detail" aria-live="polite"><button class="close" id="close" aria-label="닫기">×</button><div class="in" id="din"></div></aside>
+
+<footer><div class="wrap">판단 보조 정보이며 공식 재난경보를 대체하지 않습니다. 현장 통제와 공식 안내를 먼저 따라 주세요.</div></footer>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+const LV = {
+  evacuate: { ko: "대피", c: "var(--evacuate)", hex: "#c62828", r: 4 },
+  danger:   { ko: "위험", c: "var(--danger)",   hex: "#e0661b", r: 3 },
+  caution:  { ko: "주의", c: "var(--caution)",  hex: "#c99300", r: 2 },
+  safe:     { ko: "안전", c: "var(--safe)",     hex: "#1f8a4c", r: 1 },
+  unknown:  { ko: "판정 불가", c: "var(--unknown)", hex: "#7b8794", r: 0 },
+};
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const n = (v, d, u) => (v === null || v === undefined ? "-" : Number(v).toFixed(d) + u);
+const hm = (t) => (t ? t.slice(11, 16) : "-");
+
+let all = [], onlyLv = null, map, layer, markers = {};
+
+function initMap() {
+  if (!window.L) { $("map").style.display = "none"; document.querySelector(".grid").style.gridTemplateColumns = "1fr"; return; }
+  map = L.map("map", { scrollWheelZoom: false }).setView([37.6, 128.3], 7);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 14, attribution: "&copy; OpenStreetMap",
+  }).addTo(map);
+  layer = L.layerGroup().addTo(map);
+}
+
+function chips() {
+  const cnt = {};
+  all.forEach((v) => (cnt[v.level] = (cnt[v.level] || 0) + 1));
+  $("chips").innerHTML = Object.entries(LV).sort((a, b) => b[1].r - a[1].r).map(([k, m]) =>
+    `<span class="chip" role="button" tabindex="0" data-lv="${k}" aria-pressed="${onlyLv === k}">
+       <span class="dot" style="background:${m.c}"></span>${m.ko} <b>${cnt[k] || 0}</b></span>`).join("");
+  document.querySelectorAll(".chip").forEach((el) => {
+    const go = () => { onlyLv = onlyLv === el.dataset.lv ? null : el.dataset.lv; chips(); render(); };
+    el.onclick = go; el.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), go());
+  });
+}
+
+function render() {
+  const prov = $("prov").value, q = $("q").value.trim();
+  const rows = all.filter((v) => (!prov || v.province === prov) && (!q || v.name.includes(q)) && (!onlyLv || v.level === onlyLv))
+    .sort((a, b) => LV[b.level].r - LV[a.level].r || a.name.localeCompare(b.name, "ko"));
+  $("list").innerHTML = rows.map((v) => {
+    const m = LV[v.level];
+    return `<div class="row" data-id="${v.id}" tabindex="0" style="border-left-color:${m.c}">
+      <div class="top"><span class="name">${esc(v.name)}</span><span class="region">${esc(v.region || "")}</span>
+      <span class="badge" style="background:${m.c}">${m.ko}</span></div>
+      <div class="nums">상류 1시간 비 ${n(v.rain_1h_mm, 1, "mm")} · 수위 30분 상승 ${n(v.water_rise_30m_m, 2, "m")} · ${hm(v.observed_at)} 관측
+      ${v.estimated ? '<span class="tag">AI 추정</span>' : ""}${v.stale ? '<span class="tag">자료 지연</span>' : ""}</div></div>`;
+  }).join("") || '<p class="fine">조건에 맞는 계곡이 없어요.</p>';
+  document.querySelectorAll(".row").forEach((el) => {
+    el.onclick = () => open(+el.dataset.id);
+    el.onkeydown = (e) => e.key === "Enter" && open(+el.dataset.id);
+  });
+  if (layer) {
+    layer.clearLayers(); markers = {};
+    rows.forEach((v) => {
+      if (v.lat == null || v.lon == null) return;
+      const m = LV[v.level];
+      const mk = L.circleMarker([v.lat, v.lon], { radius: 5 + m.r, color: "#fff", weight: 1.5, fillColor: m.hex, fillOpacity: 0.95 })
+        .bindTooltip(`${esc(v.name)} · ${m.ko}`).on("click", () => open(v.id));
+      mk.addTo(layer); markers[v.id] = mk;
+    });
+  }
+}
+
+async function open(id) {
+  document.querySelectorAll(".row").forEach((el) => el.classList.toggle("on", +el.dataset.id === id));
+  $("din").innerHTML = '<p class="fine">불러오는 중…</p>';
+  $("detail").classList.add("open");
+  try {
+    const d = await (await fetch(`/api/valleys/${id}`)).json();
+    const m = LV[d.level] || LV.unknown;
+    const obs = (d.observations || []).map((o) => {
+      const what = { rain_1h: "상류 1시간 강수", water_rise_30m: "하류 30분 수위 상승", est_rise_3h: "AI 추정 3시간 상승" }[o.type] || o.type;
+      const dec = o.unit === "mm" ? 1 : 2;
+      return `<tr><td>${what}<br><span class="fine">${esc(o.station || "")} · ${hm(o.observed_at)}</span></td>
+        <td class="n">${n(o.value, dec, o.unit)}</td><td class="n">${n(o.threshold, dec, o.unit)}</td></tr>
+        ${o.note ? `<tr><td colspan="3" class="fine">${esc(o.note)}</td></tr>` : ""}`;
+    }).join("");
+    $("din").innerHTML = `
+      <h2>${esc(d.name)}</h2>
+      <span class="big" style="background:${m.c}">${m.ko}</span>
+      ${d.estimated ? '<span class="tag">수위계 없음 · AI 추정 포함</span>' : ""}
+      <p><b>${esc(d.summary)}</b></p>
+      <div class="ai"><small>${d.ai_fallback ? "안내" : "AI 설명"}</small>${esc(d.ai_explanation || d.summary)}</div>
+      <table class="obs"><tr><th>근거</th><th style="text-align:right">지금</th><th style="text-align:right">기준</th></tr>${obs}</table>
+      ${d.rain_24h_mm != null ? `<p class="fine">최근 24시간 강수 ${n(d.rain_24h_mm, 1, "mm")}</p>` : ""}
+      <p><b>행동 요령</b></p><ul class="act">${(d.actions || []).map((a) => `<li>${esc(a)}</li>`).join("")}</ul>
+      <p class="fine">${esc(d.source)} · ${hm(d.updated_at)} 기준<br>${esc(d.disclaimer)}</p>`;
+    if (markers[id] && map) map.panTo(markers[id].getLatLng());
+  } catch (e) {
+    $("din").innerHTML = '<p class="fine">상세 정보를 불러오지 못했어요.</p>';
+  }
+}
+
+async function load() {
+  try {
+    const [vs, rg] = await Promise.all([fetch("/api/valleys").then((r) => r.json()), fetch("/api/regions").then((r) => r.json())]);
+    all = vs.valleys || [];
+    if ($("prov").options.length === 1) {
+      (rg.provinces || []).forEach((p) => $("prov").insertAdjacentHTML("beforeend", `<option value="${esc(p.province)}">${esc(p.province)} (${p.count})</option>`));
+    }
+    $("meta").textContent = `계곡 ${all.length}곳 · ${hm(vs.updated_at)} 기준 · 5분마다 갱신`;
+    $("err").style.display = "none";
+    chips(); render();
+  } catch (e) {
+    $("err").textContent = "서버에서 자료를 불러오지 못했어요. 잠시 뒤 다시 시도해 주세요.";
+    $("err").style.display = "block";
+  }
+}
+
+$("prov").onchange = render;
+$("q").oninput = render;
+$("close").onclick = () => $("detail").classList.remove("open");
+document.addEventListener("keydown", (e) => e.key === "Escape" && $("detail").classList.remove("open"));
+initMap();
+load();
+setInterval(load, 5 * 60 * 1000);
+</script>
+</body>
+</html>
