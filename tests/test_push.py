@@ -44,6 +44,23 @@ def test_unknown_then_higher_sends():
     assert decide("danger", NOW, "caution", "alert", False, NOW) == Plan("alert", "danger")
 
 
+def test_flapping_caution_safe_no_resend():
+    # 금대리 12/5: 주의 → 안전(5분) → 주의. 복귀 알림 안 갔으니 또 안 보냄
+    assert decide("caution", NOW, "safe", "alert", False, NOW, "caution") is None
+
+
+def test_after_danger_alert_caution_no_resend():
+    assert decide("caution", NOW, "safe", "alert", False, NOW, "danger") is None
+
+
+def test_after_caution_alert_danger_sends():
+    assert decide("danger", NOW, "safe", "alert", False, NOW, "caution") == Plan("alert", "danger")
+
+
+def test_after_recovery_caution_sends_again():
+    assert decide("caution", NOW, "safe", "recovery", False, NOW, "safe") == Plan("alert", "caution")
+
+
 def test_first_status_from_nothing():
     assert decide("caution", NOW, None, None, False, NOW) == Plan("alert", "caution")
     assert decide("safe", NOW - 60 * M, None, None, False, NOW) is None
