@@ -214,6 +214,9 @@ def estimate(series: Series, now: datetime, per_hour, model: Model | None) -> Es
     rule_mm = model.rule_mm if model else RULE_24H_MM
     ai_m = model.ai_m if model else AI_CAUTION_M
     hours, anchor, reason = hourly_rain(series, now, per_hour)
+    if reason == "72시간 강수 결측 많음":
+        # 최근 6시간은 다 있고 예전 자료만 빔 → AI는 못 돌려도 24시간 규칙은 돌린다 (놓치지 않게)
+        return Estimate(rain_sum(series, now, per_hour), None, anchor, reason, rule_mm, ai_m)
     if reason:
         return Estimate(None, None, anchor, reason, rule_mm, ai_m)
     f = features(hours, anchor)

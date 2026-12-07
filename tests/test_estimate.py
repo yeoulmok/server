@@ -217,6 +217,32 @@ def test_no_water_hard_rules_unchanged():
     assert v.level == "evacuate" and not v.estimated          # AI가 낮게 봐도 대피 그대로
 
 
+def _old_gaps(recent_mm):
+    """최근 24시간은 다 있고(시간당 recent_mm), 30~33시간 전 4시간이 빈 72시간."""
+    return hourly_series([D(recent_mm)] * 30 + [None] * 4 + [D(0)] * 38)
+
+
+def test_old_gaps_still_rule_caution():
+    m = E.parse_model(model_doc([split(4, 17.0, leaf(0.02), leaf(0.09))]))
+    e = E.estimate(_old_gaps("0.75"), NOW, E.hourly_from_1h, m)      # 24h = 18mm
+    assert e.rain_24h == D(18) and e.rise is None and e.reason == "72시간 강수 결측 많음"
+    v = decide(RAIN0, NOWATER, TH, e, has_water=False)
+    assert v.level == "caution"                               # 전엔 판정 불가
+
+
+def test_old_gaps_below_rule_is_safe():
+    e = E.estimate(_old_gaps("0.5"), NOW, E.hourly_from_1h, None)    # 24h = 12mm
+    assert e.rain_24h == D(12)
+    assert decide(RAIN0, NOWATER, TH, e, has_water=False).level == "safe"
+
+
+def test_gaps_inside_24h_still_unknown():
+    vals = [D(1)] * 8 + [None] * 4 + [D(1)] * 60              # 24시간 안에 4시간 빔
+    e = E.estimate(hourly_series(vals), NOW, E.hourly_from_1h, None)
+    assert e.rain_24h is None
+    assert decide(RAIN0, NOWATER, TH, e, has_water=False).level == "unknown"
+
+
 def test_water_missing_ai_raises_unknown_to_caution():
     v = decide(RAIN0, WATER_MISSING, TH, est(18, "0.08"))
     assert v.level == "caution" and v.estimated

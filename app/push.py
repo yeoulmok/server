@@ -41,6 +41,7 @@ KST = ZoneInfo("Asia/Seoul")
 RANK = {"safe": 0, "caution": 1, "danger": 2, "evacuate": 3}
 LEVEL_KO = {"safe": "안전", "caution": "주의", "danger": "위험", "evacuate": "대피"}
 RECOVERY_AFTER = timedelta(minutes=30)
+RESEND_AFTER = timedelta(hours=1)       # 같은 단계 경보는 이 시간 안에서만 다시 안 보냄
 NIGHT_START, NIGHT_END = 22, 6
 
 
@@ -55,15 +56,20 @@ class Plan:
 # ---------------------------------------------------------------------------
 
 def decide(current: str, current_since: datetime, prev_known: str | None,
-           last_sent_kind: str | None, sent_in_this_stage: bool, now: datetime) -> Plan | None:
+           last_sent_kind: str | None, sent_in_this_stage: bool, now: datetime,
+           last_sent_level: str | None = None, last_sent_at: datetime | None = None) -> Plan | None:
     """current: 지금 단계, current_since: 지금 단계가 시작된 시각,
     prev_known: 지금 단계 직전의 '판정 불가가 아닌' 단계 (없으면 None = 안전으로 봄),
     last_sent_kind: 이 계곡의 마지막 발송 종류 (없으면 None),
-    sent_in_this_stage: 지금 단계가 시작된 뒤 이미 경보를 보냈는지 (재시작·주기 겹침 대비)."""
+    sent_in_this_stage: 지금 단계가 시작된 뒤 이미 경보를 보냈는지 (재시작·주기 겹침 대비),
+    last_sent_level, last_sent_at: 마지막 발송의 단계와 시각."""
     if current not in RANK:                       # unknown 등
         return None
     if current != "safe":
         before = RANK.get(prev_known or "safe", 0)
+        if (last_sent_kind == "alert" and RANK.get(last_sent_level, -1) >= RANK[current]
+                and last_sent_at is not None and now - last_sent_at < RESEND_AFTER):
+            return None       # 경보 뒤 복귀 알림 없이 1시간 안에 다시 올라옴 (주의↔안전 5분 반복) → 또 안 보냄
         if RANK[current] > before and not sent_in_this_stage:
             return Plan("alert", current)
         return None
@@ -113,7 +119,8 @@ def _state(cur, valley_id: int):
     last = cur.fetchone()
     last_kind = last[0] if last else None
     sent_in_stage = bool(last and last[0] == "alert" and last[1] == current and last[2] >= since)
-    return current, since, prev_known, last_kind, sent_in_stage
+    last_level, last_at = (last[1], last[2]) if last else (None, None)
+    return current, since, prev_known, last_kind, sent_in_stage, last_level, last_at
 
 
 def _targets(cur, valley_id: int) -> list[tuple[str, str | None]]:
@@ -263,7 +270,8 @@ def after_judge(conn, valley_id: int, name: str, now: datetime) -> Plan | None:
         st = _state(cur, valley_id)
         if not st:
             return None
-        plan = decide(*st, now)
+        current, since, prev_known, last_kind, sent_in_stage, last_level, last_at = st
+        plan = decide(current, since, prev_known, last_kind, sent_in_stage, now, last_level, last_at)
         if not plan:
             return None
         tokens = _targets(cur, valley_id)

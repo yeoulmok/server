@@ -44,6 +44,28 @@ def test_unknown_then_higher_sends():
     assert decide("danger", NOW, "caution", "alert", False, NOW) == Plan("alert", "danger")
 
 
+def test_flapping_caution_safe_no_resend():
+    # 금대리 12/5: 주의 → 안전(5분) → 주의. 복귀 알림 안 갔으니 또 안 보냄
+    assert decide("caution", NOW, "safe", "alert", False, NOW, "caution", NOW - 10 * M) is None
+
+
+def test_flapping_after_an_hour_sends_again():
+    # 오래된 경보 하나로 계속 막지 않음 (그 경보가 폰에 안 갔을 수도 있음)
+    assert decide("caution", NOW, "safe", "alert", False, NOW, "caution", NOW - 60 * M) == Plan("alert", "caution")
+
+
+def test_after_danger_alert_caution_no_resend():
+    assert decide("caution", NOW, "safe", "alert", False, NOW, "danger", NOW - 10 * M) is None
+
+
+def test_after_caution_alert_danger_sends():
+    assert decide("danger", NOW, "safe", "alert", False, NOW, "caution", NOW - 10 * M) == Plan("alert", "danger")
+
+
+def test_after_recovery_caution_sends_again():
+    assert decide("caution", NOW, "safe", "recovery", False, NOW, "safe", NOW - 10 * M) == Plan("alert", "caution")
+
+
 def test_first_status_from_nothing():
     assert decide("caution", NOW, None, None, False, NOW) == Plan("alert", "caution")
     assert decide("safe", NOW - 60 * M, None, None, False, NOW) is None
